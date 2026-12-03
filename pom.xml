@@ -77,7 +77,7 @@
 
   <properties>
     <javaVersion>17</javaVersion>
-    <minimum-maven-version>3.0.0</minimum-maven-version>
+    <minimum-maven-version>3.9.0</minimum-maven-version>
     <minimum-java-version>${javaVersion}</minimum-java-version>
     <maven.compiler.source>${minimum-java-version}</maven.compiler.source>
     <maven.compiler.target>${minimum-java-version}</maven.compiler.target>
