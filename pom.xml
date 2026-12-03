@@ -85,6 +85,8 @@
 
     <!-- enforcer plugin config properties -->
     <supported-test-profiles-regex>(java-mms.0-9|java-mms.0-9-1|java-mms.0-10|java-mms.1-0|java-bdb.0-9|java-bdb.0-9-1|java-bdb.0-10|java-bdb.1-0|java-dby.0-9|java-dby.0-9-1|java-dby.0-10|java-dby.1-0|java-dby-mem.0-9|java-dby-mem.0-9-1|java-dby-mem.0-10|cpp|java-json.0-9-1|java-json.0-10|java-json.1-0)</supported-test-profiles-regex>
+    <amqp0x-test-profiles-regex>java-.*\.0-.*|cpp</amqp0x-test-profiles-regex>
+    <enabled-test-profiles-regex>${amqp0x-test-profiles-regex}</enabled-test-profiles-regex>
 
     <!-- surefire forked jvm arguments -->
     <argLine>-Xmx768m</argLine>
@@ -141,7 +143,7 @@
 
     <exec-maven-plugin-version>3.8.0</exec-maven-plugin-version>
     <javacc-maven-plugin-version>3.2.1</javacc-maven-plugin-version>
-    <maven-enforcer-plugin-version>3.6.3</maven-enforcer-plugin-version>
+    <maven-enforcer-plugin-version>3.7.0</maven-enforcer-plugin-version>
     <maven-rar-plugin-version>3.0.0</maven-rar-plugin-version>
     <license-maven-plugin-version>2.7.1</license-maven-plugin-version>
     <maven-jxr-plugin-version>3.6.0</maven-jxr-plugin-version>
@@ -1160,24 +1162,11 @@
             </goals>
             <configuration>
               <rules>
-                <evaluateBeanshell>
-                  <condition><![CDATA[
-                    boolean enableAmqp0xSet = System.getProperties().stringPropertyNames().contains("enableAmqp0-x");
-                    boolean amqp0xProfile = java.util.regex.Pattern.matches("java-.*\\.0-.*|cpp", "${profile}");
-
-                    if (amqp0xProfile && !enableAmqp0xSet)
-                    {
-                      return false;
-                    }
-                    else if (!amqp0xProfile && enableAmqp0xSet)
-                    {
-                      return false;
-                    }
-                    return true;
-                  ]]>
-                  </condition>
-                  <message>System property 'enableAmqp0-x' is required when running one of the older 0-x test profiles. It must not be set otherwise. You appear to be running '${profile}'.</message>
-                </evaluateBeanshell>
+                <requireProperty>
+                  <property>profile</property>
+                  <regex>${enabled-test-profiles-regex}</regex>
+                  <regexMessage>System property 'enableAmqp0-x' is required when running one of the older 0-x test profiles. It must not be set otherwise. You appear to be running '${profile}'.</regexMessage>
+                </requireProperty>
               </rules>
               <fail>true</fail>
             </configuration>
@@ -1292,6 +1281,32 @@
   </reporting>
 
   <profiles>
+    <!-- A negated empty value matches missing and nonempty values; the next profile overrides nonempty values. -->
+    <profile>
+      <id>amqp0x-test-profiles-default</id>
+      <activation>
+        <property>
+          <name>enableAmqp0-x</name>
+          <value>!</value>
+        </property>
+      </activation>
+      <properties>
+        <enabled-test-profiles-regex>(?!(?:${amqp0x-test-profiles-regex})\z)[\s\S]*</enabled-test-profiles-regex>
+      </properties>
+    </profile>
+
+    <profile>
+      <id>amqp0x-test-profiles</id>
+      <activation>
+        <property>
+          <name>enableAmqp0-x</name>
+        </property>
+      </activation>
+      <properties>
+        <enabled-test-profiles-regex>${amqp0x-test-profiles-regex}</enabled-test-profiles-regex>
+      </properties>
+    </profile>
+
     <profile>
       <id>java-mms.0-10</id>
       <activation>
