@@ -27,6 +27,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import org.apache.qpid.server.logging.LogMessage;
+import org.apache.qpid.server.logging.Outcome;
 import org.apache.qpid.server.message.MessageDestination;
 import org.apache.qpid.server.session.AbstractAMQPSession;
 
@@ -36,6 +41,8 @@ public class ProducerImpl<X extends Producer<X>>
         extends AbstractConfiguredObject<ProducerImpl<X>>
         implements Producer<ProducerImpl<X>>
 {
+    private static final Logger LOGGER = LoggerFactory.getLogger(ProducerImpl.class);
+
     private final String _sessionId;
 
     private final String _sessionName;
@@ -196,5 +203,27 @@ public class ProducerImpl<X extends Producer<X>>
     {
         _bytesOut.set(0);
         _messagesOut.set(0);
+    }
+
+    @Override
+    protected void logCreated(final Map<String, Object> attributes, final Outcome outcome)
+    {
+        if (LOGGER.isDebugEnabled())
+        {
+            final String actor = LogMessage.getActor();
+            final String categoryClass = getCategoryClass().getSimpleName();
+            LOGGER.debug("{} : {} ({}) : Create : {}", actor, categoryClass, getName(), outcome);
+        }
+    }
+
+    @Override
+    protected void logDeleted(final Outcome outcome)
+    {
+        if (LOGGER.isDebugEnabled())
+        {
+            final String actor = LogMessage.getActor();
+            final String categoryClass = getCategoryClass().getSimpleName();
+            LOGGER.debug("{} : {} ({}) : Delete : {}", actor, categoryClass, getName(), outcome);
+        }
     }
 }
