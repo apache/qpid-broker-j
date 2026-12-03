@@ -47,6 +47,7 @@ import org.apache.qpid.server.model.TrustStore;
 import org.apache.qpid.server.plugin.PluggableService;
 import org.apache.qpid.server.security.auth.UsernamePrincipal;
 import org.apache.qpid.server.security.auth.manager.oauth2.IdentityResolverException;
+import org.apache.qpid.server.security.auth.manager.oauth2.IdentityResolverException.Reason;
 import org.apache.qpid.server.security.auth.manager.oauth2.OAuth2AuthenticationProvider;
 import org.apache.qpid.server.security.auth.manager.oauth2.OAuth2IdentityResolverService;
 import org.apache.qpid.server.security.auth.manager.oauth2.OAuth2Utils;
@@ -123,7 +124,7 @@ public class CloudFoundryOAuth2IdentityResolverService implements OAuth2Identity
 
             try (InputStream input = OAuth2Utils.getResponseStream(connection))
             {
-                int responseCode = connection.getResponseCode();
+                final int responseCode = connection.getResponseCode();
                 LOGGER.debug("Call to identity service '{}' complete, response code : {}", checkTokenEndpoint, responseCode);
 
                 Map<String, String> responseMap = null;
@@ -133,21 +134,17 @@ public class CloudFoundryOAuth2IdentityResolverService implements OAuth2Identity
                 }
                 catch (JacksonException e)
                 {
-                    throw new IOException(String.format("Identity resolver '%s' did not return json", checkTokenEndpoint), e);
+                    throw new IdentityResolverException(
+                            String.format("Identity resolver '%s' did not return json", checkTokenEndpoint),
+                            Reason.INVALID_RESPONSE, responseCode, e);
                 }
-                if (responseCode != 200)
-                {
-                    throw new IdentityResolverException(String.format("Identity resolver '%s' failed, response code %d, error '%s', description '%s'",
-                                                                      checkTokenEndpoint,
-                                                                      responseCode,
-                                                                      responseMap.get("error"),
-                                                                      responseMap.get("error_description")));
-                }
+                OAuth2Utils.checkIdentityResponse(responseCode, responseMap);
                 final String userName = responseMap.get("user_name");
                 if (userName == null)
                 {
-                    throw new IdentityResolverException(String.format("Identity resolver '%s' failed, response did not include 'user_name'",
-                                                                      checkTokenEndpoint));
+                    final String msg = String.format("Identity resolver '%s' failed, response did not include 'user_name'",
+                            checkTokenEndpoint);
+                    throw new IdentityResolverException(msg, Reason.MISSING_IDENTITY, responseCode);
                 }
                 return new UsernamePrincipal(userName, authenticationProvider);
             }

@@ -80,4 +80,39 @@ public class OAuth2Utils
             throw ioe;
         }
     }
+
+    /** For user-info endpoints authenticated with the user's token, including an empty HTTP 401 response. */
+    public static InputStream getUserInfoResponseStream(final HttpURLConnection connection)
+            throws IOException, IdentityResolverException
+    {
+        if (connection.getResponseCode() == HttpURLConnection.HTTP_UNAUTHORIZED)
+        {
+            try (final InputStream error = connection.getErrorStream())
+            {
+                throw new InvalidTokenException("Identity resolver rejected the access token: invalid_token");
+            }
+        }
+        return getResponseStream(connection);
+    }
+
+    /** Do not infer token rejection from an endpoint's status alone when it uses the broker's client credentials. */
+    public static void checkIdentityResponse(final int status, final Map<String, ?> response)
+            throws IdentityResolverException
+    {
+        if ((status == HttpURLConnection.HTTP_BAD_REQUEST || status == HttpURLConnection.HTTP_UNAUTHORIZED) &&
+                response != null && "invalid_token".equals(response.get("error")))
+        {
+            throw new InvalidTokenException("Identity resolver rejected the access token: invalid_token");
+        }
+        if (status != HttpURLConnection.HTTP_OK)
+        {
+            throw new IdentityResolverException("Identity resolver failed, response code " + status,
+                    IdentityResolverException.Reason.HTTP_ERROR, status);
+        }
+        if (response == null || response.containsKey("error"))
+        {
+            throw new IdentityResolverException("Identity resolver returned an invalid response",
+                    IdentityResolverException.Reason.INVALID_RESPONSE, status);
+        }
+    }
 }
