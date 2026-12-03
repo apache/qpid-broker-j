@@ -25,12 +25,16 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.DataInputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.SocketException;
 import java.security.KeyPair;
 import java.security.KeyStore;
 import java.security.cert.X509Certificate;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Callable;
 
 import javax.jms.Connection;
 import javax.jms.JMSException;
@@ -40,14 +44,17 @@ import javax.jms.MessageProducer;
 import javax.jms.Queue;
 import javax.jms.Session;
 import javax.jms.TextMessage;
+import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLSocket;
 
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import org.apache.qpid.jms.JmsConnectionFactory;
+import org.apache.qpid.server.configuration.CommonProperties;
 import org.apache.qpid.server.model.AuthenticationProvider;
 import org.apache.qpid.server.model.ConfiguredObject;
 import org.apache.qpid.server.model.Port;
@@ -68,10 +75,12 @@ class WebSocketExternalAuthenticationTest extends WebSocketTestBase
 {
     private static final String CLIENT_NAME = "websocket-client";
     private static final String CLIENT_DN = "CN=" + CLIENT_NAME + ",OU=clients,O=Qpid";
+    private static final int TLS_REJECTION_TIMEOUT_MILLIS = TIMEOUT_MILLIS / 2;
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    public void externalAuthenticatesClientCertificateAndExchangesMessages(final boolean useFullDN) throws Exception
+    @CsvSource({"TLSv1.2, false", "TLSv1.2, true", "TLSv1.3, false", "TLSv1.3, true"})
+    public void externalAuthenticatesClientCertificateAndExchangesMessages(final String tlsProtocol,
+                                                                           final boolean useFullDN) throws Exception
     {
         try (final TlsResource tls = new TlsResource())
         {
@@ -85,7 +94,7 @@ class WebSocketExternalAuthenticationTest extends WebSocketTestBase
                     .createKeyStore(tls.getKeyStoreType(), tls.getSecretAsCharacters(), privateKeyEntry);
             final KeyManagerFactory keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
             keys.init(clientStore, tls.getSecretAsCharacters());
-            final AmqpPort<?> port = createExternalPort(tls, ca.certificate(), useFullDN, true);
+            final AmqpPort<?> port = createExternalPort(tls, ca.certificate(), tlsProtocol, useFullDN, true);
             final SSLContext sslContext = createClientContext(keys.getKeyManagers());
             final JmsConnectionFactory factory = externalConnectionFactory(port, sslContext);
             createQueue("external");
@@ -116,32 +125,28 @@ class WebSocketExternalAuthenticationTest extends WebSocketTestBase
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    public void externalRejectsMissingClientCertificate(final boolean needClientAuth) throws Exception
+    @CsvSource({"TLSv1.2, false", "TLSv1.2, true", "TLSv1.3, false", "TLSv1.3, true"})
+    public void externalRejectsMissingClientCertificate(final String tlsProtocol,
+                                                        final boolean needClientAuth) throws Exception
     {
         try (final TlsResource tls = new TlsResource())
         {
             final KeyCertificatePair ca = TlsResourceBuilder.createKeyPairAndRootCA("CN=WebSocket client CA");
-            final AmqpPort<?> port = createExternalPort(tls, ca.certificate(), false, needClientAuth);
-            final Callable<String> upgradeWithoutClientCertificate = () ->
-            {
-                try (final WebSocketTestPeer peer = new WebSocketTestPeer(port, _clientContext, "localhost",
-                        "localhost", false))
-                {
-                    return peer.getUpgradeResponse();
-                }
-            };
+            final AmqpPort<?> port = createExternalPort(tls, ca.certificate(), tlsProtocol, false, needClientAuth);
+            final SSLContext sslContext = createClientContext(new KeyManager[0]);
             if (needClientAuth)
             {
-                assertThrows(SSLHandshakeException.class, upgradeWithoutClientCertificate::call,
-                        "TLS must reject a missing client certificate before the WebSocket upgrade");
+                assertTlsRejectsMissingClientCertificate(port, sslContext, tlsProtocol);
             }
             else
             {
-                // Optional TLS client authentication allows an upgrade; EXTERNAL still requires a certificate
-                assertTrue(upgradeWithoutClientCertificate.call().startsWith("HTTP/1.1 101 "));
+                try (final WebSocketTestPeer peer = new WebSocketTestPeer(port, sslContext, "localhost",
+                        "localhost", false))
+                {
+                    assertTrue(peer.getUpgradeResponse().startsWith("HTTP/1.1 101 "));
+                }
             }
-            final JmsConnectionFactory factory = externalConnectionFactory(port, _clientContext);
+            final JmsConnectionFactory factory = externalConnectionFactory(port, sslContext);
             final JMSException failure = assertThrows(JMSException.class, () ->
             {
                 try (final Connection connection = factory.createConnection())
@@ -158,8 +163,30 @@ class WebSocketExternalAuthenticationTest extends WebSocketTestBase
         }
     }
 
+    private void assertTlsRejectsMissingClientCertificate(final AmqpPort<?> port,
+                                                          final SSLContext sslContext,
+                                                          final String tlsProtocol) throws Exception
+    {
+        try (final SSLSocket socket = (SSLSocket) sslContext.getSocketFactory().createSocket())
+        {
+            socket.setEnabledProtocols(new String[]{tlsProtocol});
+            socket.connect(new InetSocketAddress("127.0.0.1", port.getBoundPort()), TIMEOUT_MILLIS);
+            socket.setSoTimeout(TLS_REJECTION_TIMEOUT_MILLIS);
+            final IOException rejection = assertThrows(IOException.class, () ->
+            {
+                socket.startHandshake();
+                new DataInputStream(socket.getInputStream()).readByte();
+            }, "TLS must reject a missing client certificate before the WebSocket upgrade");
+            assertTrue(rejection instanceof SSLException ||
+                    rejection instanceof EOFException ||
+                    rejection instanceof SocketException,
+                    () -> "Unexpected failure while awaiting TLS rejection: " + rejection);
+        }
+    }
+
     private AmqpPort<?> createExternalPort(final TlsResource tls,
                                            final X509Certificate ca,
+                                           final String tlsProtocol,
                                            final boolean useFullDN,
                                            final boolean needClientAuth) throws Exception
     {
@@ -171,7 +198,8 @@ class WebSocketExternalAuthenticationTest extends WebSocketTestBase
                 Map.of(ConfiguredObject.NAME, "external",
                         ConfiguredObject.TYPE, ExternalAuthenticationManager.PROVIDER_TYPE,
                         ExternalAuthenticationManager.ATTRIBUTE_USE_FULL_DN, useFullDN)));
-        return createPort(Transport.WSS, "external", Map.of(),
+        return createPort(Transport.WSS, "external",
+                Map.of(CommonProperties.QPID_SECURITY_TLS_PROTOCOL_ALLOW_LIST, tlsProtocol),
                 Map.of(Port.TRUST_STORES, List.of(trustStore), Port.NEED_CLIENT_AUTH, needClientAuth,
                         Port.WANT_CLIENT_AUTH, !needClientAuth));
     }
