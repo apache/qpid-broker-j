@@ -146,7 +146,6 @@
     <maven-enforcer-plugin-version>3.7.0</maven-enforcer-plugin-version>
     <license-maven-plugin-version>2.10.0</license-maven-plugin-version>
     <maven-jxr-plugin-version>3.6.0</maven-jxr-plugin-version>
-    <findbugs-maven-plugin-version>3.0.5</findbugs-maven-plugin-version>
     <jacoco-plugin-version>0.8.16</jacoco-plugin-version>
     <apache-rat-plugin-version>0.18</apache-rat-plugin-version>
     <maven-docbx-plugin-version>2.0.17</maven-docbx-plugin-version>
@@ -981,11 +980,6 @@
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-jxr-plugin</artifactId>
           <version>${maven-jxr-plugin-version}</version>
-        </plugin>
-        <plugin>
-          <groupId>org.codehaus.mojo</groupId>
-          <artifactId>findbugs-maven-plugin</artifactId>
-          <version>${findbugs-maven-plugin-version}</version>
         </plugin>
         <plugin>
           <groupId>com.agilejava.docbkx</groupId>
