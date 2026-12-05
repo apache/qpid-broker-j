@@ -39,7 +39,7 @@ on_finish:
       $dirs = Get-ChildItem -Filter surefire-reports -Recurse
       ForEach ($dir in $dirs)
       {
-        $files = Get-ChildItem -Path $dir.FullName -Filter TEST-*.xml
+        $files = Get-ChildItem -Path $dir.FullName -Filter TEST-*.xml -File -Recurse
         ForEach ($file in $files)
         {
           $wc.UploadFile($url, (Resolve-Path $file.FullName))
