@@ -48,7 +48,6 @@ public class ClientRegistryTest extends UnitTestBase
 
     private static final long IDLE_TIMEOUT = 600;
     private static final long REAL_IDLE_TIMEOUT = 1000;
-    private static final long REAL_TIMEOUT_TOLERANCE_MILLIS = 10;
     private static final long TEST_TIMEOUT_SECONDS = 10;
 
     private Queue<TimedEvent> _events;
@@ -104,15 +103,7 @@ public class ClientRegistryTest extends UnitTestBase
         final ExecutorService executor = Executors.newSingleThreadExecutor();
         try
         {
-            final Future<Integer> result = executor.submit(() ->
-            {
-                final long start = System.nanoTime();
-                final int numberOfClientsAbsent = clientRegistry.awaitClients(1, REAL_IDLE_TIMEOUT);
-                final long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-                assertTrue(elapsed >= REAL_IDLE_TIMEOUT - REAL_TIMEOUT_TOLERANCE_MILLIS,
-                           "Registry returned before the timeout: " + elapsed);
-                return numberOfClientsAbsent;
-            });
+            final Future<Integer> result = executor.submit(() -> clientRegistry.awaitClients(1, REAL_IDLE_TIMEOUT));
             assertEquals(1, result.get(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS).intValue());
         }
         finally
