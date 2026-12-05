@@ -52,6 +52,7 @@
   </fileSets>
   <dependencySets>
     <dependencySet>
+      <fileMode>0644</fileMode>
       <outputDirectory>/lib</outputDirectory>
       <useProjectArtifact>false</useProjectArtifact>
     </dependencySet>
