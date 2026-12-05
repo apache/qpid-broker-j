@@ -77,7 +77,7 @@
 
   <properties>
     <javaVersion>17</javaVersion>
-    <minimum-maven-version>3.0.0</minimum-maven-version>
+    <minimum-maven-version>3.9.0</minimum-maven-version>
     <minimum-java-version>${javaVersion}</minimum-java-version>
     <maven.compiler.source>${minimum-java-version}</maven.compiler.source>
     <maven.compiler.target>${minimum-java-version}</maven.compiler.target>
@@ -85,6 +85,8 @@
 
     <!-- enforcer plugin config properties -->
     <supported-test-profiles-regex>(java-mms.0-9|java-mms.0-9-1|java-mms.0-10|java-mms.1-0|java-bdb.0-9|java-bdb.0-9-1|java-bdb.0-10|java-bdb.1-0|java-dby.0-9|java-dby.0-9-1|java-dby.0-10|java-dby.1-0|java-dby-mem.0-9|java-dby-mem.0-9-1|java-dby-mem.0-10|cpp|java-json.0-9-1|java-json.0-10|java-json.1-0)</supported-test-profiles-regex>
+    <amqp0x-test-profiles-regex>java-.*\.0-.*|cpp</amqp0x-test-profiles-regex>
+    <enabled-test-profiles-regex>${amqp0x-test-profiles-regex}</enabled-test-profiles-regex>
 
     <!-- surefire forked jvm arguments -->
     <argLine>-Xmx768m</argLine>
@@ -139,22 +141,20 @@
     <qpid-jms-client-amqp-0-x-version>6.4.0</qpid-jms-client-amqp-0-x-version>
     <nashorn-version>15.7</nashorn-version>
 
-    <exec-maven-plugin-version>3.6.4</exec-maven-plugin-version>
-    <javacc-maven-plugin-version>3.2.1</javacc-maven-plugin-version>
-    <maven-enforcer-plugin-version>3.6.3</maven-enforcer-plugin-version>
-    <maven-rar-plugin-version>3.0.0</maven-rar-plugin-version>
-    <license-maven-plugin-version>2.7.1</license-maven-plugin-version>
+    <exec-maven-plugin-version>3.8.0</exec-maven-plugin-version>
+    <javacc-maven-plugin-version>3.3.1</javacc-maven-plugin-version>
+    <maven-enforcer-plugin-version>3.7.0</maven-enforcer-plugin-version>
+    <license-maven-plugin-version>2.10.0</license-maven-plugin-version>
     <maven-jxr-plugin-version>3.6.0</maven-jxr-plugin-version>
-    <findbugs-maven-plugin-version>3.0.5</findbugs-maven-plugin-version>
-    <jacoco-plugin-version>0.8.15</jacoco-plugin-version>
+    <jacoco-plugin-version>0.8.16</jacoco-plugin-version>
     <apache-rat-plugin-version>0.18</apache-rat-plugin-version>
     <maven-docbx-plugin-version>2.0.17</maven-docbx-plugin-version>
     <maven-docbook-xml-plugin-version>5.0-all</maven-docbook-xml-plugin-version>
-    <buildnumber-maven-plugin-version>3.3.1</buildnumber-maven-plugin-version>
+    <buildnumber-maven-plugin-version>3.4.0</buildnumber-maven-plugin-version>
     <maven-compiler-plugin-version>3.16.0</maven-compiler-plugin-version>
     <maven-jar-plugin-version>3.5.1</maven-jar-plugin-version>
-    <maven-surefire-plugin-version>3.6.0</maven-surefire-plugin-version>
-    <maven-surefire-report-plugin-version>3.6.0</maven-surefire-report-plugin-version>
+    <maven-surefire-plugin-version>3.6.1</maven-surefire-plugin-version>
+    <maven-surefire-report-plugin-version>${maven-surefire-plugin-version}</maven-surefire-report-plugin-version>
     <h2.version>2.5.250</h2.version>
     <apache-directory-version>2.0.0.AM27</apache-directory-version>
     <kerby-version>2.1.2</kerby-version>
@@ -982,16 +982,6 @@
           <version>${maven-jxr-plugin-version}</version>
         </plugin>
         <plugin>
-          <groupId>org.apache.maven.plugins</groupId>
-          <artifactId>maven-rar-plugin</artifactId>
-          <version>${maven-rar-plugin-version}</version>
-        </plugin>
-        <plugin>
-          <groupId>org.codehaus.mojo</groupId>
-          <artifactId>findbugs-maven-plugin</artifactId>
-          <version>${findbugs-maven-plugin-version}</version>
-        </plugin>
-        <plugin>
           <groupId>com.agilejava.docbkx</groupId>
           <artifactId>docbkx-maven-plugin</artifactId>
           <version>${maven-docbx-plugin-version}</version>
@@ -1044,8 +1034,7 @@
           </execution>
         </executions>
         <configuration>
-          <doCheck>false</doCheck>
-          <doUpdate>false</doUpdate>
+          <getRevisionOnlyOnce>true</getRevisionOnlyOnce>
           <revisionOnScmFailure>N/A</revisionOnScmFailure>
         </configuration>
       </plugin>
@@ -1160,24 +1149,11 @@
             </goals>
             <configuration>
               <rules>
-                <evaluateBeanshell>
-                  <condition><![CDATA[
-                    boolean enableAmqp0xSet = System.getProperties().stringPropertyNames().contains("enableAmqp0-x");
-                    boolean amqp0xProfile = java.util.regex.Pattern.matches("java-.*\\.0-.*|cpp", "${profile}");
-
-                    if (amqp0xProfile && !enableAmqp0xSet)
-                    {
-                      return false;
-                    }
-                    else if (!amqp0xProfile && enableAmqp0xSet)
-                    {
-                      return false;
-                    }
-                    return true;
-                  ]]>
-                  </condition>
-                  <message>System property 'enableAmqp0-x' is required when running one of the older 0-x test profiles. It must not be set otherwise. You appear to be running '${profile}'.</message>
-                </evaluateBeanshell>
+                <requireProperty>
+                  <property>profile</property>
+                  <regex>${enabled-test-profiles-regex}</regex>
+                  <regexMessage>System property 'enableAmqp0-x' is required when running one of the older 0-x test profiles. It must not be set otherwise. You appear to be running '${profile}'.</regexMessage>
+                </requireProperty>
               </rules>
               <fail>true</fail>
             </configuration>
@@ -1258,7 +1234,9 @@
         </reportSets>
         <configuration>
           <alwaysGenerateSurefireReport>false</alwaysGenerateSurefireReport>
-          <reportsDirectory>${test.output.dir}</reportsDirectory>
+          <reportsDirectories>
+            <reportsDirectory>${test.output.dir}</reportsDirectory>
+          </reportsDirectories>
         </configuration>
       </plugin>
 
@@ -1271,7 +1249,13 @@
       <plugin>
         <groupId>org.jacoco</groupId>
         <artifactId>jacoco-maven-plugin</artifactId>
-        <version>${jacoco-plugin-version}</version>
+        <reportSets>
+          <reportSet>
+            <reports>
+              <report>report</report>
+            </reports>
+          </reportSet>
+        </reportSets>
       </plugin>
 
       <plugin>
@@ -1292,6 +1276,32 @@
   </reporting>
 
   <profiles>
+    <!-- A negated empty value matches missing and nonempty values; the next profile overrides nonempty values. -->
+    <profile>
+      <id>amqp0x-test-profiles-default</id>
+      <activation>
+        <property>
+          <name>enableAmqp0-x</name>
+          <value>!</value>
+        </property>
+      </activation>
+      <properties>
+        <enabled-test-profiles-regex>(?!(?:${amqp0x-test-profiles-regex})\z)[\s\S]*</enabled-test-profiles-regex>
+      </properties>
+    </profile>
+
+    <profile>
+      <id>amqp0x-test-profiles</id>
+      <activation>
+        <property>
+          <name>enableAmqp0-x</name>
+        </property>
+      </activation>
+      <properties>
+        <enabled-test-profiles-regex>${amqp0x-test-profiles-regex}</enabled-test-profiles-regex>
+      </properties>
+    </profile>
+
     <profile>
       <id>java-mms.0-10</id>
       <activation>
