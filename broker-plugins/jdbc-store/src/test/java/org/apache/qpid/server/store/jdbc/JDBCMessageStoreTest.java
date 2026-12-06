@@ -87,15 +87,14 @@ public class JDBCMessageStoreTest extends MessageStoreTestCase
     {
         try
         {
+            super.tearDown();
+        }
+        finally
+        {
             if (_connectionURL != null)
             {
                 TestJdbcUtils.shutdownDerby(_connectionURL);
             }
-        }
-        finally
-        {
-            QpidByteBuffer.deinitialisePool();
-            super.tearDown();
         }
     }
 
@@ -232,19 +231,26 @@ public class JDBCMessageStoreTest extends MessageStoreTestCase
     public void testInClauseMaxSize() throws Exception
     {
         final GenericJDBCMessageStore store = spy((GenericJDBCMessageStore) getStore());
-        reOpenStoreWithInClauseMaxSize(store, 10);
+        try
+        {
+            reOpenStoreWithInClauseMaxSize(store, 10);
 
-        store.removeMessages(LongStream.rangeClosed(1, 21L).boxed().collect(Collectors.toList()));
+            store.removeMessages(LongStream.rangeClosed(1, 21L).boxed().collect(Collectors.toList()));
 
-        verify(store).removeMessagesFromDatabase(any(Connection.class),
-                                                 eq(LongStream.rangeClosed(1L, 10L)
-                                                              .boxed()
-                                                              .collect(Collectors.toList())));
-        verify(store).removeMessagesFromDatabase(any(Connection.class),
-                                                 eq(LongStream.rangeClosed(11L, 20L)
-                                                              .boxed()
-                                                              .collect(Collectors.toList())));
-        verify(store).removeMessagesFromDatabase(any(Connection.class), eq(Collections.singletonList(21L)));
+            verify(store).removeMessagesFromDatabase(any(Connection.class),
+                    eq(LongStream.rangeClosed(1L, 10L)
+                            .boxed()
+                            .collect(Collectors.toList())));
+            verify(store).removeMessagesFromDatabase(any(Connection.class),
+                    eq(LongStream.rangeClosed(11L, 20L)
+                            .boxed()
+                            .collect(Collectors.toList())));
+            verify(store).removeMessagesFromDatabase(any(Connection.class), eq(Collections.singletonList(21L)));
+        }
+        finally
+        {
+            store.closeMessageStore();
+        }
     }
 
     private void reOpenStoreWithInClauseMaxSize(final GenericJDBCMessageStore store, final int inClauseMaxSize)
