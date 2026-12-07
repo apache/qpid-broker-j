@@ -221,7 +221,9 @@ class ScopedLogInclusionRuleTest extends UnitTestBase
         _rules.add((LogBackLogInclusionRule) rule);
     }
 
-    private void logAs(final VirtualHost<?> virtualHost, final String username, final String message,
+    private void logAs(final VirtualHost<?> virtualHost,
+                       final String username,
+                       final String message,
                        final boolean fluent)
     {
         final GenericPrincipal principal = new GenericPrincipal(username + "@test('auth')");

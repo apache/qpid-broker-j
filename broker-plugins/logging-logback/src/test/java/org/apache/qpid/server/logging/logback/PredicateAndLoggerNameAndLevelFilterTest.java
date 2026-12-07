@@ -51,8 +51,8 @@ class PredicateAndLoggerNameAndLevelFilterTest extends UnitTestBase
 
     @ParameterizedTest
     @CsvSource({"INFO, INFO, true, ACCEPT", "INFO, INFO, false, NEUTRAL", "ERROR, INFO, true, DENY",
-                "ERROR, INFO, false, NEUTRAL", "ERROR, ERROR, true, ACCEPT", "ERROR, ERROR, false, NEUTRAL",
-                "OFF, ERROR, true, DENY", "OFF, ERROR, false, NEUTRAL"})
+            "ERROR, INFO, false, NEUTRAL", "ERROR, ERROR, true, ACCEPT", "ERROR, ERROR, false, NEUTRAL",
+            "OFF, ERROR, true, DENY", "OFF, ERROR, false, NEUTRAL"})
     void testExactNameDecisionAppliesOnlyToMatchingPredicate(final String threshold,
                                                              final String eventLevel,
                                                              final boolean matches,
@@ -61,8 +61,7 @@ class PredicateAndLoggerNameAndLevelFilterTest extends UnitTestBase
         final PredicateAndLoggerNameAndLevelFilter.Predicate predicate = mock();
         final ILoggingEvent event = event(Level.toLevel(eventLevel));
         when(predicate.evaluate(event)).thenReturn(matches);
-        final PredicateAndLoggerNameAndLevelFilter filter =
-                new PredicateAndLoggerNameAndLevelFilter(LOGGER_NAME, Level.toLevel(threshold), predicate);
+        final PredicateAndLoggerNameAndLevelFilter filter = createFilter(LOGGER_NAME, threshold, predicate);
 
         assertEquals(expected, filter.decide(event));
         verify(predicate).evaluate(event);
@@ -70,25 +69,23 @@ class PredicateAndLoggerNameAndLevelFilterTest extends UnitTestBase
 
     @ParameterizedTest
     @CsvSource({"test.*, true, ACCEPT", "test.*, false, NEUTRAL", "ROOT, true, ACCEPT", "ROOT, false, NEUTRAL",
-                "'', true, ACCEPT", "'', false, NEUTRAL", ", true, ACCEPT", ", false, NEUTRAL"})
+            "'', true, ACCEPT", "'', false, NEUTRAL", ", true, ACCEPT", ", false, NEUTRAL"})
     void testWildcardAcceptanceRequiresMatchingPredicate(final String loggerName,
                                                          final boolean matches,
                                                          final FilterReply expected)
     {
-        final PredicateAndLoggerNameAndLevelFilter filter =
-                new PredicateAndLoggerNameAndLevelFilter(loggerName, Level.INFO, event -> matches);
+        final PredicateAndLoggerNameAndLevelFilter filter = createFilter(loggerName, "INFO", event -> matches);
 
         assertEquals(expected, filter.decide(event(Level.INFO)));
     }
 
     @ParameterizedTest
     @CsvSource({"unrelated.logger, ERROR", "unrelated.*, INFO", "test.*, ERROR", "test.*, OFF", "ROOT, ERROR",
-                "'', ERROR", ", ERROR"})
+            "'', ERROR", ", ERROR"})
     void testNeutralNameOrLevelDecisionSkipsPredicate(final String loggerName, final String threshold)
     {
         final PredicateAndLoggerNameAndLevelFilter.Predicate predicate = mock();
-        final PredicateAndLoggerNameAndLevelFilter filter =
-                new PredicateAndLoggerNameAndLevelFilter(loggerName, Level.toLevel(threshold), predicate);
+        final PredicateAndLoggerNameAndLevelFilter filter = createFilter(loggerName, threshold, predicate);
 
         assertEquals(FilterReply.NEUTRAL, filter.decide(event(Level.INFO)));
         verifyNoInteractions(predicate);
@@ -102,8 +99,7 @@ class PredicateAndLoggerNameAndLevelFilterTest extends UnitTestBase
         predicate.setUsernamePattern("alice@.*");
         predicate.setConnectionNamePattern("client:1234");
         predicate.setRemoteContainerIdPattern("container");
-        final PredicateAndLoggerNameAndLevelFilter scopedFilter =
-                new PredicateAndLoggerNameAndLevelFilter(LOGGER_NAME, Level.toLevel(threshold), predicate);
+        final PredicateAndLoggerNameAndLevelFilter scopedFilter = createFilter(LOGGER_NAME, threshold, predicate);
         final LogBackLogInclusionRule scopedRule = rule(scopedFilter);
         final LogBackLogInclusionRule wildcardRule = rule(new LoggerNameAndLevelFilter("test.*", Level.DEBUG));
         final CompositeFilter destination = new CompositeFilter();
@@ -159,5 +155,12 @@ class PredicateAndLoggerNameAndLevelFilterTest extends UnitTestBase
                                 final FilterReply expected)
     {
         SubjectExecutionContext.withSubject(subject, () -> assertEquals(expected, filter.decide(event)));
+    }
+
+    private PredicateAndLoggerNameAndLevelFilter createFilter(final String loggerName,
+                                                              final String threshold,
+                                                              final PredicateAndLoggerNameAndLevelFilter.Predicate predicate)
+    {
+        return new PredicateAndLoggerNameAndLevelFilter(loggerName, Level.toLevel(threshold), predicate);
     }
 }
