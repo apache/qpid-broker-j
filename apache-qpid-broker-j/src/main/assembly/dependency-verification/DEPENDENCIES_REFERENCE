@@ -250,14 +250,6 @@ From: 'Webtide' (https://webtide.com)
     License: EPL-2.0  (https://www.eclipse.org/legal/epl-2.0/)
     License: Apache-2.0  (https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-  - EE11 :: Websocket :: Jetty Server (https://jetty.org/jetty-ee11/jetty-ee11-websocket/jetty-ee11-websocket-jetty-server) org.eclipse.jetty.ee11.websocket:jetty-ee11-websocket-jetty-server:jar:12.1.14
-    License: EPL-2.0  (https://www.eclipse.org/legal/epl-2.0/)
-    License: Apache-2.0  (https://www.apache.org/licenses/LICENSE-2.0.txt)
-
-  - EE11 :: Websocket :: Servlet (https://jetty.org/jetty-ee11/jetty-ee11-websocket/jetty-ee11-websocket-servlet) org.eclipse.jetty.ee11.websocket:jetty-ee11-websocket-servlet:jar:12.1.14
-    License: EPL-2.0  (https://www.eclipse.org/legal/epl-2.0/)
-    License: Apache-2.0  (https://www.apache.org/licenses/LICENSE-2.0.txt)
-
   - Core :: Websocket :: Common (https://jetty.org/jetty-core/jetty-websocket/jetty-websocket-core-common) org.eclipse.jetty.websocket:jetty-websocket-core-common:jar:12.1.14
     License: EPL-2.0  (https://www.eclipse.org/legal/epl-2.0/)
     License: Apache-2.0  (https://www.apache.org/licenses/LICENSE-2.0.txt)
