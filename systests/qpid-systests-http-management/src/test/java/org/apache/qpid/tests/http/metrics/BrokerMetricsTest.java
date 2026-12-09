@@ -28,6 +28,8 @@ import static org.apache.qpid.tests.http.metrics.TestMetricsHelper.createQueueMe
 import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Collection;
 import java.util.regex.Pattern;
@@ -58,6 +60,15 @@ public class BrokerMetricsTest extends HttpTestBase
         final String metricsStringIncludingDisabled = new String(metricsBytesIncludingDisabled, UTF_8);
         assertMetricsInclusion(metricsStringIncludingDisabled, unexpectedMetricNames, true);
         assertMetricsInclusion(metricsStringIncludingDisabled, EXPECTED_BROKER_METRIC_NAMES, true);
+
+        final Collection<String> metricLines = TestMetricsHelper.getMetricLines(metricsBytesIncludingDisabled);
+        assertFalse(metricLines.isEmpty());
+        assertTrue(metricLines.stream().anyMatch(line -> line.startsWith("qpid_broker_jvm_memory_used_")));
+        for (final String line : metricLines)
+        {
+            final String metricName = line.split("[\\s{]", 2)[0];
+            assertTrue(metricName.matches("[a-zA-Z_:][a-zA-Z0-9_:]*"), line);
+        }
     }
 
     @Test
