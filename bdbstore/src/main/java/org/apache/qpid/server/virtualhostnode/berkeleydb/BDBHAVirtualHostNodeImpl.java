@@ -753,7 +753,10 @@ public class BDBHAVirtualHostNodeImpl extends AbstractVirtualHostNode<BDBHAVirtu
             {
                 try
                 {
-                    doStateChange(stateChangeEvent);
+                    // StateChange threads carry no subject (DaemonThreadFactory),
+                    // so ACL checks need the system task subject
+                    SubjectExecutionContext.withSubject(getSystemTaskSubject(_virtualHostNodePrincipalName),
+                            () -> doStateChange(stateChangeEvent));
                 }
                 catch (RuntimeException e)
                 {
