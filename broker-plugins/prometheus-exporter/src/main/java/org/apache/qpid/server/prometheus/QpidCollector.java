@@ -199,7 +199,7 @@ public class QpidCollector extends Collector
     }
 
     static String getFamilyName(final Class<? extends ConfiguredObject> categoryClass,
-                                ConfiguredObjectStatistic<?, ?> statistics)
+                                final ConfiguredObjectStatistic<?, ?> statistics)
     {
         String metricName = statistics.getMetricName();
         if (metricName == null || metricName.isEmpty())
@@ -207,9 +207,7 @@ public class QpidCollector extends Collector
             metricName = generateMetricName(statistics);
         }
 
-        return String.format("qpid_%s_%s",
-                             toSnakeCase(categoryClass.getSimpleName()),
-                             metricName);
+        return sanitizeMetricName(String.format("qpid_%s_%s", toSnakeCase(categoryClass.getSimpleName()), metricName));
     }
 
     private static String generateMetricName(final ConfiguredObjectStatistic<?, ?> statistics)
