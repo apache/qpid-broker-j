@@ -20,12 +20,14 @@
 package org.apache.qpid.server.security.auth.manager;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.net.InetSocketAddress;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.function.Predicate;
 
 import javax.security.auth.Subject;
 
@@ -128,6 +130,43 @@ public class AuthenticationResultCacherTest extends UnitTestBase
         final AuthenticationResult result2 = _authenticationResultCacher.getOrLoad(new String[]{credentials}, _loader);
         assertEquals(_successfulAuthenticationResult, result2, "Unexpected AuthenticationResult");
         assertEquals(1, _loadCallCount, "Unexpected number of loads before cache hit");
+    }
+
+    @Test
+    public void uncacheableFailureCanRecoverWithoutWaitingForExpiration()
+    {
+        final AuthenticationResult failure = new AuthenticationResult(AuthenticationResult.AuthenticationStatus.ERROR);
+        final Predicate<AuthenticationResult> cacheable = result ->
+                result.getStatus() == AuthenticationResult.AuthenticationStatus.SUCCESS;
+        final Callable<AuthenticationResult> loader = () ->
+        {
+            _loadCallCount++;
+            return _loadCallCount == 1 ? failure : _successfulAuthenticationResult;
+        };
+        final String[] credentials = {"credentials"};
+
+        assertSame(failure, _authenticationResultCacher.getOrLoad(credentials, loader, cacheable));
+        assertSame(_successfulAuthenticationResult,
+                _authenticationResultCacher.getOrLoad(credentials, loader, cacheable));
+        assertSame(_successfulAuthenticationResult,
+                _authenticationResultCacher.getOrLoad(credentials, loader, cacheable));
+        assertEquals(2, _loadCallCount);
+    }
+
+    @Test
+    public void cacheableFailureDoesNotReload()
+    {
+        final AuthenticationResult failure = new AuthenticationResult(AuthenticationResult.AuthenticationStatus.ERROR);
+        final Callable<AuthenticationResult> loader = () ->
+        {
+            _loadCallCount++;
+            return failure;
+        };
+        final String[] credentials = {"credentials"};
+
+        assertSame(failure, _authenticationResultCacher.getOrLoad(credentials, loader, result -> true));
+        assertSame(failure, _authenticationResultCacher.getOrLoad(credentials, loader, result -> true));
+        assertEquals(1, _loadCallCount);
     }
 
     private void assertGetOrLoad(final String credentials,

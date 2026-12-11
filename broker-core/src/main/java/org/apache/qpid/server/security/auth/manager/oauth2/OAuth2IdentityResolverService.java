@@ -34,7 +34,8 @@ public interface OAuth2IdentityResolverService extends Pluggable
     void validate(final OAuth2AuthenticationProvider<?> authProvider) throws IllegalConfigurationException;
 
     Principal getUserPrincipal(final OAuth2AuthenticationProvider<?> authProvider,
-                               String accessToken, final NamedAddressSpace addressSpace) throws IOException, IdentityResolverException;
+                               final String accessToken,
+                               final NamedAddressSpace addressSpace) throws IOException, IdentityResolverException;
 
     URI getDefaultAuthorizationEndpointURI(final OAuth2AuthenticationProvider<?> oAuth2AuthenticationProvider);
 
