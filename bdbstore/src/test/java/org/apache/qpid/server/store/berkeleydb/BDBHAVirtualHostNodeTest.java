@@ -32,16 +32,22 @@ import static org.mockito.Mockito.when;
 import java.io.File;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.security.Principal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+
+import javax.security.auth.Subject;
 
 import com.sleepycat.je.Durability;
 import com.sleepycat.je.EnvironmentConfig;
@@ -57,11 +63,18 @@ import org.slf4j.LoggerFactory;
 
 import org.apache.qpid.server.configuration.IllegalConfigurationException;
 import org.apache.qpid.server.model.AbstractConfigurationChangeListener;
+import org.apache.qpid.server.model.Broker;
+import org.apache.qpid.server.model.BrokerTestHelper.TestableAccessControlSource;
+import org.apache.qpid.server.model.BrokerTestHelper.TestableSystemPrincipalSource;
 import org.apache.qpid.server.model.ConfigurationChangeListener;
 import org.apache.qpid.server.model.ConfiguredObject;
 import org.apache.qpid.server.model.RemoteReplicationNode;
 import org.apache.qpid.server.model.State;
 import org.apache.qpid.server.model.VirtualHost;
+import org.apache.qpid.server.security.AccessControl;
+import org.apache.qpid.server.security.Result;
+import org.apache.qpid.server.security.SubjectExecutionContext;
+import org.apache.qpid.server.security.SubjectFixedResultAccessControl;
 import org.apache.qpid.server.store.DurableConfigurationStore;
 import org.apache.qpid.server.store.berkeleydb.replication.DatabasePinger;
 import org.apache.qpid.server.store.berkeleydb.replication.ReplicatedEnvironmentFacade;
@@ -801,6 +814,123 @@ public class BDBHAVirtualHostNodeTest extends UnitTestBase
         // perform transaction second time because permitted nodes are changed after last transaction id
         performTransactionAndAwaitForRemoteNodeToGetAware(node1, remote);
         assertEquals(1, (long) permittedNodesChangeCounter.get(), "Unexpected counter of changes permitted nodes");
+    }
+
+    @Test
+    public void testMasterRoleChangeWhenAccessControlAllowsOnlySystemSubjects() throws Exception
+    {
+        runWithSystemOnlyAccessControl((systemSubject, denyNonSystemSubjects) ->
+        {
+            final int nodePortNumber = _portHelper.getNextAvailable();
+            final String address = "localhost:" + nodePortNumber;
+            final Map<String, Object> nodeAttributes =
+                    _helper.createNodeAttributes("node1", "group", address, address, "node1", nodePortNumber);
+
+            denyNonSystemSubjects.set(true);
+            final BDBHAVirtualHostNode<?> node = SubjectExecutionContext.withSubject(systemSubject,
+                    () -> _helper.createAndStartHaVHN(nodeAttributes));
+
+            assertEquals(NodeRole.MASTER, node.getRole(), "Unexpected role");
+            _helper.awaitForVirtualhost(node);
+            final VirtualHost<?> virtualHost = node.getVirtualHost();
+            assertNotNull(virtualHost, "Master has no virtual host");
+            awaitState(virtualHost, State.ACTIVE);
+        });
+    }
+
+    @Test
+    public void testReplicaRoleChangeWhenAccessControlAllowsOnlySystemSubjects() throws Exception
+    {
+        runWithSystemOnlyAccessControl((systemSubject, denyNonSystemSubjects) ->
+        {
+            final int node1PortNumber = _portHelper.getNextAvailable();
+            final int node2PortNumber = _portHelper.getNextAvailable();
+            final String helperAddress = "localhost:" + node1PortNumber;
+            final String groupName = "group";
+            final String nodeName = "node1";
+
+            final Map<String, Object> node1Attributes = _helper.createNodeAttributes(nodeName, groupName, helperAddress,
+                    helperAddress, nodeName, node1PortNumber, node2PortNumber);
+            final BDBHAVirtualHostNode<?> node1 = _helper.createAndStartHaVHN(node1Attributes);
+            assertEquals(NodeRole.MASTER, node1.getRole(), "Unexpected role");
+            _helper.awaitForVirtualhost(node1);
+            assertNotNull(node1.getVirtualHost(), "Master has no virtual host");
+            awaitState(node1.getVirtualHost(), State.ACTIVE);
+
+            final Map<String, Object> node2Attributes = _helper.createNodeAttributes("node2", groupName,
+                    "localhost:" + node2PortNumber, helperAddress, nodeName);
+            node2Attributes.put(BDBHAVirtualHostNode.PRIORITY, 0);
+
+            // the master was activated permissively; from here on the restrictive ACL applies to both nodes
+            denyNonSystemSubjects.set(true);
+            final BDBHAVirtualHostNode<?> node2 = SubjectExecutionContext.withSubject(systemSubject,
+                    () -> _helper.createAndStartHaVHN(node2Attributes));
+
+            assertEquals(NodeRole.REPLICA, node2.getRole(), "Unexpected role");
+            _helper.awaitForVirtualhost(node2);
+            final VirtualHost<?> replicaHost = node2.getVirtualHost();
+            assertNotNull(replicaHost, "Replica has no virtual host");
+            assertEquals("BDB_HA_REPLICA", replicaHost.getType(), "Unexpected replica virtual host type");
+            assertEquals(State.UNAVAILABLE, replicaHost.getState(), "Unexpected replica virtual host state");
+        });
+    }
+
+    private interface HaScenario
+    {
+        void run(Subject systemSubject, AtomicBoolean denyNonSystemSubjects) throws Exception;
+    }
+
+    private void runWithSystemOnlyAccessControl(final HaScenario scenario) throws Exception
+    {
+        final Broker<?> broker = _helper.getBroker();
+        final TestableAccessControlSource accessControlSource = (TestableAccessControlSource) broker;
+        final AccessControl originalAccessControl = accessControlSource.getAccessControl();
+        final Principal systemPrincipal = ((TestableSystemPrincipalSource) broker).getSystemPrincipal();
+        final Subject systemSubject = new Subject(true, Set.of(systemPrincipal), Set.of(), Set.of());
+        final AtomicBoolean denyNonSystemSubjects = new AtomicBoolean(false);
+        final List<Throwable> uncaughtExceptions = new CopyOnWriteArrayList<>();
+        final Thread.UncaughtExceptionHandler originalHandler = Thread.getDefaultUncaughtExceptionHandler();
+
+        // like a broker ACL provider with default DENIED: non-system subjects DEFER and the default denies
+        when(accessControlSource.getAccessControl()).thenReturn(new SubjectFixedResultAccessControl(
+                subject -> (!denyNonSystemSubjects.get() ||
+                        (subject != null && subject.getPrincipals().contains(systemPrincipal)))
+                        ? Result.ALLOWED
+                        : Result.DEFER,
+                Result.DENIED));
+        // without a default handler ReplicatedEnvironmentFacade halts the JVM on an uncaught exception
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> uncaughtExceptions.add(throwable));
+        try
+        {
+            try
+            {
+                scenario.run(systemSubject, denyNonSystemSubjects);
+                assertTrue(uncaughtExceptions.isEmpty(), "Unexpected uncaught exceptions: " + uncaughtExceptions);
+            }
+            finally
+            {
+                // nodes keep the controller captured at creation, so cleanup needs the permissive mode
+                denyNonSystemSubjects.set(false);
+                when(accessControlSource.getAccessControl()).thenReturn(originalAccessControl);
+                final BDBHAVirtualHostNodeTestHelper helper = _helper;
+                _helper = null;
+                helper.tearDown();
+            }
+        }
+        finally
+        {
+            Thread.setDefaultUncaughtExceptionHandler(originalHandler);
+        }
+    }
+
+    private void awaitState(final ConfiguredObject<?> object, final State expectedState) throws InterruptedException
+    {
+        final long deadline = System.currentTimeMillis() + 10_000;
+        while (object.getState() != expectedState && System.currentTimeMillis() < deadline)
+        {
+            Thread.sleep(100);
+        }
+        assertEquals(expectedState, object.getState(), "Unexpected state of " + object);
     }
 
     private void performTransactionAndAwaitForRemoteNodeToGetAware(BDBHAVirtualHostNode<?> node1, BDBHARemoteReplicationNode<?> remote) throws InterruptedException
