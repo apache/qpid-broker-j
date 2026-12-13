@@ -29,6 +29,7 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
 import javax.security.auth.Subject;
 
@@ -71,6 +72,14 @@ public class AuthenticationResultCacher
 
     public AuthenticationResult getOrLoad(final String[] credentials, final Callable<AuthenticationResult> loader)
     {
+        return getOrLoad(credentials, loader, null);
+    }
+
+    /** Optionally removes results that must be retried instead of retained until the cache expires. */
+    public AuthenticationResult getOrLoad(final String[] credentials,
+                                          final Callable<AuthenticationResult> loader,
+                                          final Predicate<AuthenticationResult> cacheable)
+    {
         try
         {
             if (_authenticationCache == null)
@@ -79,8 +88,8 @@ public class AuthenticationResultCacher
             }
             else
             {
-                String credentialDigest = digestCredentials(credentials);
-                return _authenticationCache.get(credentialDigest, key ->
+                final String credentialDigest = digestCredentials(credentials);
+                final AuthenticationResult result = _authenticationCache.get(credentialDigest, key ->
                 {
                     try
                     {
@@ -91,6 +100,11 @@ public class AuthenticationResultCacher
                         throw new RuntimeException("Unexpected checked Exception while authenticating", e);
                     }
                 });
+                if (cacheable != null && !cacheable.test(result))
+                {
+                    _authenticationCache.asMap().remove(credentialDigest, result);
+                }
+                return result;
             }
         }
         catch (ExecutionException e)

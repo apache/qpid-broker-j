@@ -46,6 +46,7 @@ import org.apache.qpid.server.model.TrustStore;
 import org.apache.qpid.server.plugin.PluggableService;
 import org.apache.qpid.server.security.auth.UsernamePrincipal;
 import org.apache.qpid.server.security.auth.manager.oauth2.IdentityResolverException;
+import org.apache.qpid.server.security.auth.manager.oauth2.IdentityResolverException.Reason;
 import org.apache.qpid.server.security.auth.manager.oauth2.OAuth2AuthenticationProvider;
 import org.apache.qpid.server.security.auth.manager.oauth2.OAuth2IdentityResolverService;
 import org.apache.qpid.server.security.auth.manager.oauth2.OAuth2Utils;
@@ -124,9 +125,9 @@ public class GoogleOAuth2IdentityResolverService implements OAuth2IdentityResolv
 
         connection.connect();
 
-        try (InputStream input = OAuth2Utils.getResponseStream(connection))
+        try (final InputStream input = OAuth2Utils.getUserInfoResponseStream(connection))
         {
-            int responseCode = connection.getResponseCode();
+            final int responseCode = connection.getResponseCode();
             LOGGER.debug("Call to identity service '{}' complete, response code : {}",
                          userInfoEndpoint, responseCode);
 
@@ -137,22 +138,18 @@ public class GoogleOAuth2IdentityResolverService implements OAuth2IdentityResolv
             }
             catch (JacksonException e)
             {
-                throw new IOException(String.format("Identity resolver '%s' did not return json",
-                                                    userInfoEndpoint), e);
+                throw new IdentityResolverException(
+                        String.format("Identity resolver '%s' did not return json", userInfoEndpoint),
+                        Reason.INVALID_RESPONSE, responseCode, e);
             }
-            if (responseCode != 200)
-            {
-                throw new IdentityResolverException(String.format(
-                        "Identity resolver '%s' failed, response code %d",
-                        userInfoEndpoint, responseCode));
-            }
+            OAuth2Utils.checkIdentityResponse(responseCode, responseMap);
 
             final String googleId = responseMap.get("sub");
             if (googleId == null)
             {
-                throw new IdentityResolverException(String.format(
-                        "Identity resolver '%s' failed, response did not include 'sub'",
-                        userInfoEndpoint));
+                final String msg = String.format("Identity resolver '%s' failed, response did not include 'sub'",
+                        userInfoEndpoint);
+                throw new IdentityResolverException(msg, Reason.MISSING_IDENTITY, responseCode);
             }
             return new UsernamePrincipal(googleId, authenticationProvider);
         }
