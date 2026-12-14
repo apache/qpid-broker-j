@@ -22,20 +22,25 @@ package org.apache.qpid.server.logging.logback.jdbc;
 import static org.apache.qpid.server.logging.logback.jdbc.JDBCLoggerHelper.ROOT_LOGGER;
 import static org.apache.qpid.server.logging.logback.jdbc.JDBCLoggerHelperTest.INVALID_JDBC_URL;
 import static org.apache.qpid.server.model.BrokerTestHelper.createBrokerMock;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
 import ch.qos.logback.classic.db.DBAppender;
 import ch.qos.logback.core.Appender;
-
+import ch.qos.logback.core.db.ConnectionSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -146,5 +151,46 @@ public class JDBCBrokerLoggerImplTest extends InMemoryDatabaseTestBase
         _logger.setAttributes(attributes);
 
         assertEquals(TABLE_PREFIX, _logger.getTableNamePrefix());
+    }
+
+    @Test
+    public void settingsChangesSkipDetachedAppender() throws SQLException
+    {
+        _logger.create();
+        final DBAppender appender = assertInstanceOf(DBAppender.class, ROOT_LOGGER.getAppender(getTestName()));
+        final ConnectionSource source = appender.getConnectionSource();
+        final String originalUrl = getTestDatabaseUrl();
+        final String updatedUrl = originalUrl + "_updated";
+
+        try
+        {
+            appender.stop();
+            assertTrue(ROOT_LOGGER.detachAppender(appender));
+
+            _logger.setAttributes(Map.of(JDBCSettings.TABLE_NAME_PREFIX, TABLE_PREFIX));
+            final boolean startedAfterPrefixChange = appender.isStarted();
+            _logger.setAttributes(Map.of(JDBCSettings.CONNECTION_URL, updatedUrl));
+
+            assertEquals(TABLE_PREFIX, _logger.getTableNamePrefix());
+            assertEquals(updatedUrl, _logger.getConnectionUrl());
+            assertFalse(ROOT_LOGGER.isAttached(appender));
+            try (final Connection connection = source.getConnection())
+            {
+                final String actualUrl = connection.getMetaData().getURL();
+                assertAll(() -> assertFalse(startedAfterPrefixChange, "The detached appender must stay stopped"),
+                        () -> assertEquals(originalUrl, actualUrl, "The detached source must keep its original URL"));
+            }
+        }
+        finally
+        {
+            try
+            {
+                _logger.delete();
+            }
+            finally
+            {
+                source.stop();
+            }
+        }
     }
 }
