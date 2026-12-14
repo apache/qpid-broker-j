@@ -32,6 +32,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import jakarta.servlet.ServletConfig;
@@ -62,7 +63,9 @@ import org.apache.qpid.server.util.DataUrlUtils;
 public class RestServlet extends AbstractServlet
 {
     private static final long serialVersionUID = 1L;
+    private static final int MAX_CAUSE_SUMMARY_DEPTH = 10;
     private static final String APPLICATION_JSON = "application/json";
+    private static final Pattern LOG_MESSAGE_CONTROL_CHARACTERS = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}]+");
     private static final Logger LOGGER = LoggerFactory.getLogger(RestServlet.class);
     private static final ObjectMapper REQUEST_OBJECT_MAPPER = new ObjectMapper();
 
@@ -123,7 +126,6 @@ public class RestServlet extends AbstractServlet
         }
         catch (ManagementException e)
         {
-            LOGGER.error("Error when executing GET request", e);
             sendResponse(e, httpServletRequest, httpServletResponse);
         }
     }
@@ -143,7 +145,6 @@ public class RestServlet extends AbstractServlet
         }
         catch (ManagementException e)
         {
-            LOGGER.error("Error when executing POST request", e);
             sendResponse(e, httpServletRequest, httpServletResponse);
         }
     }
@@ -163,7 +164,6 @@ public class RestServlet extends AbstractServlet
         }
         catch (ManagementException e)
         {
-            LOGGER.error("Error when executing PUT request", e);
             sendResponse(e, httpServletRequest, httpServletResponse);
         }
     }
@@ -183,7 +183,6 @@ public class RestServlet extends AbstractServlet
         }
         catch (ManagementException e)
         {
-            LOGGER.error("Error when executing DELETE request", e);
             sendResponse(e, httpServletRequest, httpServletResponse);
         }
     }
@@ -197,10 +196,68 @@ public class RestServlet extends AbstractServlet
                               final HttpServletRequest request,
                               final HttpServletResponse response) throws IOException
     {
+        final int statusCode = managementException.getStatusCode();
+        if (statusCode >= HttpServletResponse.SC_BAD_REQUEST &&
+                statusCode < HttpServletResponse.SC_INTERNAL_SERVER_ERROR)
+        {
+            if (LOGGER.isWarnEnabled())
+            {
+                final String reason = getClientErrorReason(managementException);
+                final String user = toSingleLine(HttpManagementUtil.getCurrentRequestPrincipals());
+                LOGGER.warn("Error when executing {} request: uri='{}' status={} user='{}' reason='{}'",
+                            request.getMethod(), request.getRequestURI(), statusCode, user, reason);
+            }
+            LOGGER.debug("Error when executing {} request: uri='{}' status={}",
+                         request.getMethod(), request.getRequestURI(), statusCode, managementException);
+        }
+        else
+        {
+            LOGGER.error("Error when executing {} request: uri='{}' status={}",
+                         request.getMethod(), request.getRequestURI(), statusCode, managementException);
+        }
+
         setHeaders(response);
         setExceptionHeaders(managementException, response);
-        response.setStatus(managementException.getStatusCode());
+        response.setStatus(statusCode);
         writeJsonResponse(Map.of("errorMessage", GENERIC_ERROR_MESSAGE), request, response);
+    }
+
+    private String getClientErrorReason(final ManagementException managementException)
+    {
+        final String message = managementException.getMessage();
+        final Throwable failure = managementException.getCause();
+        final Throwable diagnosticFailure = managementException.getStatusCode() == SC_UNPROCESSABLE_ENTITY ||
+                failure instanceof NoClassDefFoundError ? failure : null;
+        final StringBuilder reason = new StringBuilder();
+        if (diagnosticFailure != null)
+        {
+            reason.append(diagnosticFailure.getClass().getSimpleName());
+            if (message != null && !message.isEmpty())
+            {
+                reason.append(": ");
+            }
+        }
+        if (message != null)
+        {
+            reason.append(message);
+        }
+        Throwable cause = diagnosticFailure == null ? null : diagnosticFailure.getCause();
+        for (int depth = 0; cause != null && depth < MAX_CAUSE_SUMMARY_DEPTH; depth++)
+        {
+            reason.append("; caused by ").append(cause.getClass().getSimpleName());
+            final String causeMessage = cause.getMessage();
+            if (causeMessage != null)
+            {
+                reason.append(": ").append(causeMessage);
+            }
+            cause = cause.getCause();
+        }
+        return toSingleLine(reason);
+    }
+
+    private static String toSingleLine(final CharSequence value)
+    {
+        return value == null ? "" : LOG_MESSAGE_CONTROL_CHARACTERS.matcher(value).replaceAll(" ");
     }
 
     private void setExceptionHeaders(final ManagementException managementException, final HttpServletResponse response)

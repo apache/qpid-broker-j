@@ -20,14 +20,9 @@
  */
 package org.apache.qpid.server.management.plugin;
 
-import java.security.Principal;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.TreeSet;
 import java.util.stream.Collectors;
-
-import javax.security.auth.Subject;
 
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -41,7 +36,6 @@ import org.apache.qpid.server.model.AbstractConfiguredObject;
 import org.apache.qpid.server.model.IllegalStateTransitionException;
 import org.apache.qpid.server.model.IntegrityViolationException;
 import org.apache.qpid.server.model.OperationTimeoutException;
-import org.apache.qpid.server.security.SubjectExecutionContext;
 import org.apache.qpid.server.util.ExternalServiceException;
 import org.apache.qpid.server.util.ExternalServiceTimeoutException;
 
@@ -193,21 +187,6 @@ public class ManagementException extends RuntimeException
         }
         else if (e instanceof IllegalConfigurationException || e instanceof IllegalArgumentException)
         {
-            LOGGER.info("{} processing request {} from user '{}': {}",
-                        e.getClass().getSimpleName(),
-                        getRequestURI(path, categoryMapping),
-                        getRequestPrincipals(),
-                        e.getMessage());
-            Throwable t = e;
-            int maxDepth = 10;
-            while ((t = t.getCause()) != null && maxDepth-- != 0)
-            {
-                LOGGER.info("... caused by " + t.getClass().getSimpleName() + "  : " + t.getMessage());
-            }
-            if (LOGGER.isDebugEnabled())
-            {
-                LOGGER.debug(e.getClass().getSimpleName() + " processing request", e);
-            }
             return createUnprocessableManagementException(e);
         }
         else if (e instanceof OperationTimeoutException)
@@ -215,14 +194,12 @@ public class ManagementException extends RuntimeException
             if (LOGGER.isDebugEnabled())
             {
                 LOGGER.debug("Timeout during processing of request {} from user '{}'",
-                             getRequestURI(path, categoryMapping),
-                             getRequestPrincipals(),
-                             e);
+                        getRequestURI(path, categoryMapping), HttpManagementUtil.getCurrentRequestPrincipals(), e);
             }
             else
             {
                 LOGGER.info("Timeout during processing of request {} from user '{}'",
-                            getRequestURI(path, categoryMapping), getRequestPrincipals());
+                        getRequestURI(path, categoryMapping), HttpManagementUtil.getCurrentRequestPrincipals());
             }
             return createBadGatewayManagementException("Timeout occurred", e);
         }
@@ -252,7 +229,6 @@ public class ManagementException extends RuntimeException
     {
         if (e instanceof NoClassDefFoundError)
         {
-            LOGGER.warn("Unexpected exception processing request ", e);
             return createBadRequestManagementException("Not found: " + e.getMessage(), e);
         }
         else
@@ -265,19 +241,5 @@ public class ManagementException extends RuntimeException
     {
         return categoryMapping + (categoryMapping.endsWith("/") ? "" : "/")
                + path.stream().map(ConverterHelper::encode).collect(Collectors.joining("/"));
-    }
-
-    private static String getRequestPrincipals()
-    {
-        final Subject subject = SubjectExecutionContext.currentSubject();
-        if (subject == null)
-        {
-            return null;
-        }
-        final Set<Principal> principalSet = subject.getPrincipals();
-        return String.join("/",
-                           principalSet.stream()
-                                       .map(Principal::getName)
-                                       .collect(Collectors.toCollection(TreeSet::new)));
     }
 }
