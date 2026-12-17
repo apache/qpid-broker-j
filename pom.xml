@@ -144,7 +144,7 @@
     <exec-maven-plugin-version>3.8.0</exec-maven-plugin-version>
     <javacc-maven-plugin-version>3.3.1</javacc-maven-plugin-version>
     <maven-enforcer-plugin-version>3.7.0</maven-enforcer-plugin-version>
-    <license-maven-plugin-version>2.10.0</license-maven-plugin-version>
+    <license-maven-plugin-version>2.10.1</license-maven-plugin-version>
     <maven-jxr-plugin-version>3.6.0</maven-jxr-plugin-version>
     <jacoco-plugin-version>0.8.16</jacoco-plugin-version>
     <apache-rat-plugin-version>0.18</apache-rat-plugin-version>
