@@ -33,6 +33,8 @@ import java.net.InetSocketAddress;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.params.ParameterizedTest;
@@ -117,18 +119,29 @@ class WebSocketReadIdleDeadlineTest
         }).when(eventLogger).message(any(LogMessage.class));
 
         final long idleTime = connection.getLastReadTime() + READ_IDLE_MILLIS;
-        final CompletableFuture<Integer> idle = CompletableFuture.supplyAsync(() -> readIdleTicker.tick(idleTime));
+
+        final ExecutorService executor = Executors.newFixedThreadPool(2);
         try
         {
-            assertTrue(loggingIdleClose.await(5L, TimeUnit.SECONDS));
-            CompletableFuture.runAsync(() -> connection.sendConnectionCloseAsync(AMQPConnection.CloseReason.MANAGEMENT,
-                    "Test administrative close")).get(5L, TimeUnit.SECONDS);
-            verify(network).setCloseDeadline(any(ConnectionClosingTicker.class));
+            final CompletableFuture<Integer> idle =
+                    CompletableFuture.supplyAsync(() -> readIdleTicker.tick(idleTime), executor);
+            try
+            {
+                assertTrue(loggingIdleClose.await(5L, TimeUnit.SECONDS));
+                CompletableFuture.runAsync(() ->
+                        connection.sendConnectionCloseAsync(AMQPConnection.CloseReason.MANAGEMENT,
+                                "Test administrative close"), executor).get(5L, TimeUnit.SECONDS);
+                verify(network).setCloseDeadline(any(ConnectionClosingTicker.class));
+            }
+            finally
+            {
+                finishLogging.countDown();
+                idle.get(5L, TimeUnit.SECONDS);
+            }
         }
         finally
         {
-            finishLogging.countDown();
-            idle.get(5L, TimeUnit.SECONDS);
+            executor.shutdownNow();
         }
 
         assertEquals(Integer.MAX_VALUE, readIdleTicker.tick(idleTime));
