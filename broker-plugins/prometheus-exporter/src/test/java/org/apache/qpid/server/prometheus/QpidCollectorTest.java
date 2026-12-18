@@ -25,6 +25,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.closeTo;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -38,10 +39,12 @@ import java.util.stream.Collectors;
 import io.prometheus.client.Collector;
 
 import org.hamcrest.Matchers;
-
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
+import org.apache.qpid.server.model.Broker;
 import org.apache.qpid.server.model.ConfiguredObject;
 import org.apache.qpid.server.model.ConfiguredObjectStatistic;
 import org.apache.qpid.server.model.Model;
@@ -346,6 +349,39 @@ public class QpidCollectorTest extends UnitTestBase
                        familyName,
                        is(equalTo(expectedName)));
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+            "jvmMemoryUsedCodeHeap'non-nmethods'|qpid_broker_jvm_memory_used_code_heap_non_nmethods__bytes_total",
+            "jvmMemoryUsedCodeHeap'profilednmethods'|qpid_broker_jvm_memory_used_code_heap_profilednmethods__bytes_total",
+            "jvmMemoryUsedCodeHeap'non-profilednmethods'|qpid_broker_jvm_memory_used_code_heap_non_profilednmethods__bytes_total",
+            "jvmMemoryUsedG1EdenSpace|qpid_broker_jvm_memory_used_g1_eden_space_bytes_total"
+    }, delimiter = '|', quoteCharacter = '"')
+    public void testGetFamilyNameSanitizesGeneratedMetricNames(final String statisticName, final String expectedName)
+    {
+        final ConfiguredObjectStatistic<?, ?> statistic = mock(ConfiguredObjectStatistic.class);
+        when(statistic.getName()).thenReturn(statisticName);
+        when(statistic.getUnits()).thenReturn(StatisticUnit.BYTES);
+        when(statistic.getStatisticType()).thenReturn(StatisticType.POINT_IN_TIME);
+
+        assertEquals(expectedName, QpidCollector.getFamilyName(Broker.class, statistic));
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+            "diagnostic_data|qpid_broker_diagnostic_data",
+            "diagnostic-data.with/slashes|qpid_broker_diagnostic_data_with_slashes",
+            "pool'used'|qpid_broker_pool_used_",
+            "diagnostic data|qpid_broker_diagnostic_data",
+            "metric:valid_01|qpid_broker_metric:valid_01"
+    }, delimiter = '|', quoteCharacter = '"')
+    public void testGetFamilyNameSanitizesExplicitMetricNames(final String metricName, final String expectedName)
+    {
+        final ConfiguredObjectStatistic<?, ?> statistic = mock(ConfiguredObjectStatistic.class);
+        when(statistic.getMetricName()).thenReturn(metricName);
+
+        assertEquals(expectedName, QpidCollector.getFamilyName(Broker.class, statistic));
     }
 
     String getSuffix(final StatisticUnit unit,final String requiredSuffix)
