@@ -34,6 +34,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import java.util.zip.GZIPOutputStream;
 
 import javax.security.auth.Subject;
@@ -276,6 +277,18 @@ public class HttpManagementUtil
         }
         url = urlBuilder.toString();
         return url;
+    }
+
+    public static String getCurrentRequestPrincipals()
+    {
+        final Subject subject = SubjectExecutionContext.currentSubject();
+        if (subject == null)
+        {
+            return null;
+        }
+        final Set<Principal> principalSet = subject.getPrincipals();
+        return String.join("/", principalSet.stream().map(Principal::getName)
+                .collect(Collectors.toCollection(TreeSet::new)));
     }
 
     public static String getRequestPrincipals(HttpServletRequest httpRequest)
