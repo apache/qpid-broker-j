@@ -46,6 +46,7 @@ import org.apache.qpid.server.model.TrustStore;
 import org.apache.qpid.server.plugin.PluggableService;
 import org.apache.qpid.server.security.auth.UsernamePrincipal;
 import org.apache.qpid.server.security.auth.manager.oauth2.IdentityResolverException;
+import org.apache.qpid.server.security.auth.manager.oauth2.IdentityResolverException.Reason;
 import org.apache.qpid.server.security.auth.manager.oauth2.OAuth2AuthenticationProvider;
 import org.apache.qpid.server.security.auth.manager.oauth2.OAuth2IdentityResolverService;
 import org.apache.qpid.server.security.auth.manager.oauth2.OAuth2Utils;
@@ -124,9 +125,9 @@ public class KeycloakOAuth2IdentityResolverService implements OAuth2IdentityReso
 
         connection.connect();
 
-        try (InputStream input = OAuth2Utils.getResponseStream(connection))
+        try (final InputStream input = OAuth2Utils.getUserInfoResponseStream(connection))
         {
-            int responseCode = connection.getResponseCode();
+            final int responseCode = connection.getResponseCode();
             LOGGER.debug("Call to identity service '{}' complete, response code : {}",
                          userInfoEndpoint, responseCode);
 
@@ -137,15 +138,11 @@ public class KeycloakOAuth2IdentityResolverService implements OAuth2IdentityReso
             }
             catch (JacksonException e)
             {
-                throw new IOException(String.format("Identity resolver '%s' did not return json",
-                                                    userInfoEndpoint), e);
+                throw new IdentityResolverException(
+                        String.format("Identity resolver '%s' did not return json", userInfoEndpoint),
+                        Reason.INVALID_RESPONSE, responseCode, e);
             }
-            if (responseCode != 200)
-            {
-                throw new IdentityResolverException(String.format(
-                        "Identity resolver '%s' failed, response code %d",
-                        userInfoEndpoint, responseCode));
-            }
+            OAuth2Utils.checkIdentityResponse(responseCode, responseMap);
 
             String username = responseMap.get("preferred_username");
             if (username == null)
@@ -153,10 +150,9 @@ public class KeycloakOAuth2IdentityResolverService implements OAuth2IdentityReso
                 username = responseMap.get("sub");
                 if (username == null)
                 {
-
-                    throw new IdentityResolverException(String.format(
-                            "Identity resolver '%s' failed, response did not include 'sub'",
-                            userInfoEndpoint));
+                    final String msg = String.format("Identity resolver '%s' failed, response did not include 'sub'",
+                            userInfoEndpoint);
+                    throw new IdentityResolverException(msg, Reason.MISSING_IDENTITY, responseCode);
                 }
             }
             return new UsernamePrincipal(username, authenticationProvider);

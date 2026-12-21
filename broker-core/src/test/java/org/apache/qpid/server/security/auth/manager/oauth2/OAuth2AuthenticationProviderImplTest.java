@@ -21,17 +21,25 @@
 package org.apache.qpid.server.security.auth.manager.oauth2;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
+import java.net.ConnectException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.cert.X509Certificate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
@@ -40,10 +48,18 @@ import javax.net.ssl.SSLSession;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 
 import org.apache.qpid.server.model.Broker;
 import org.apache.qpid.server.model.BrokerTestHelper;
@@ -52,12 +68,18 @@ import org.apache.qpid.server.model.NamedAddressSpace;
 import org.apache.qpid.server.model.State;
 import org.apache.qpid.server.security.auth.AuthenticationResult;
 import org.apache.qpid.server.security.auth.manager.CachingAuthenticationProvider;
+import org.apache.qpid.server.security.auth.manager.oauth2.IdentityResolverException.Reason;
 import org.apache.qpid.server.security.auth.manager.oauth2.cloudfoundry.CloudFoundryOAuth2IdentityResolverService;
+import org.apache.qpid.server.security.auth.manager.oauth2.facebook.FacebookIdentityResolverService;
+import org.apache.qpid.server.security.auth.manager.oauth2.github.GitHubOAuth2IdentityResolverService;
+import org.apache.qpid.server.security.auth.manager.oauth2.google.GoogleOAuth2IdentityResolverService;
+import org.apache.qpid.server.security.auth.manager.oauth2.keycloak.KeycloakOAuth2IdentityResolverService;
+import org.apache.qpid.server.security.auth.manager.oauth2.microsoftlive.MicrosoftLiveOAuth2IdentityResolverService;
 import org.apache.qpid.server.security.auth.sasl.SaslNegotiator;
 import org.apache.qpid.server.security.auth.sasl.oauth2.OAuth2Negotiator;
+import org.apache.qpid.test.utils.UnitTestBase;
 import org.apache.qpid.test.utils.tls.TlsResource;
 import org.apache.qpid.test.utils.tls.TlsResourceExtension;
-import org.apache.qpid.test.utils.UnitTestBase;
 
 @ExtendWith({ TlsResourceExtension.class })
 public class OAuth2AuthenticationProviderImplTest extends UnitTestBase
@@ -177,6 +199,7 @@ public class OAuth2AuthenticationProviderImplTest extends UnitTestBase
         final SaslNegotiator negotiator = _authProvider.createSaslNegotiator(OAuth2Negotiator.MECHANISM, null, null);
         final AuthenticationResult authenticationResult = negotiator.handleResponse(("auth=Bearer " + TEST_INVALID_ACCESS_TOKEN + "\1\1").getBytes(UTF8));
         assertFailure(authenticationResult, "invalid_token");
+        assertInstanceOf(InvalidTokenException.class, authenticationResult.getCause());
     }
 
     @Test
@@ -235,6 +258,194 @@ public class OAuth2AuthenticationProviderImplTest extends UnitTestBase
         final AuthenticationResult authenticationResult =
                 _authProvider.authenticateViaAccessToken(TEST_INVALID_ACCESS_TOKEN, null);
         assertFailure(authenticationResult, "invalid_token");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {401, 403, 429, 500, 503})
+    void providerFailureIsNotTokenRejection(final int status)
+    {
+        final OAuth2MockEndpoint endpoint = createMockIdentityResolverEndpoint();
+        endpoint.setResponse(status, "{\"error\":\"invalid_client\",\"error_description\":\"" +
+                TEST_VALID_ACCESS_TOKEN + "\"}");
+        _server.setEndpoints(Map.of(TEST_IDENTITY_RESOLVER_ENDPOINT_PATH, endpoint));
+
+        final AuthenticationResult result =
+                authenticateAndAssertSafeLog(_authProvider, "reason=HTTP_ERROR, status=" + status);
+        final IdentityResolverException failure = assertInstanceOf(IdentityResolverException.class, result.getCause());
+        assertEquals(Reason.HTTP_ERROR, failure.getReason());
+        assertEquals(status, failure.getHttpStatus());
+        assertFalse(result.getCause() instanceof InvalidTokenException);
+        assertFalse(result.getCause().getMessage().contains(TEST_VALID_ACCESS_TOKEN));
+        assertNull(result.getMainPrincipal());
+    }
+
+    @ParameterizedTest
+    @MethodSource("userInfoResolvers")
+    void userInfoUnauthorizedWithoutBodyRejectsToken(final OAuth2IdentityResolverService resolver)
+    {
+        final OAuth2MockEndpoint endpoint = new OAuth2MockEndpoint();
+        endpoint.setResponse(401, "");
+        _server.setEndpoints(Map.of(TEST_IDENTITY_RESOLVER_ENDPOINT_PATH, endpoint));
+
+        assertThrows(InvalidTokenException.class, () ->
+                resolver.getUserPrincipal(_authProvider, TEST_VALID_ACCESS_TOKEN, null));
+    }
+
+    @ParameterizedTest
+    @MethodSource("userInfoResolvers")
+    void userInfoServerFailureCannotMasqueradeAsInvalidToken(final OAuth2IdentityResolverService resolver)
+    {
+        final OAuth2MockEndpoint endpoint = new OAuth2MockEndpoint();
+        endpoint.setResponse(503, "{\"error\":\"invalid_token\"}");
+        _server.setEndpoints(Map.of(TEST_IDENTITY_RESOLVER_ENDPOINT_PATH, endpoint));
+
+        final IdentityResolverException failure = assertThrows(IdentityResolverException.class, () ->
+                resolver.getUserPrincipal(_authProvider, TEST_VALID_ACCESS_TOKEN, null));
+        assertFalse(failure instanceof InvalidTokenException);
+        assertEquals(Reason.HTTP_ERROR, failure.getReason());
+        assertEquals(503, failure.getHttpStatus());
+    }
+
+    @ParameterizedTest
+    @MethodSource("userInfoResolvers")
+    void userInfoSuccess(final OAuth2IdentityResolverService resolver) throws Exception
+    {
+        final OAuth2MockEndpoint endpoint = new OAuth2MockEndpoint();
+        endpoint.setResponse(200, "{\"sub\":\"alice\",\"preferred_username\":\"alice\"," +
+                "\"id\":\"alice\",\"login\":\"alice\"}");
+        _server.setEndpoints(Map.of(TEST_IDENTITY_RESOLVER_ENDPOINT_PATH, endpoint));
+
+        assertEquals("alice", resolver.getUserPrincipal(_authProvider, TEST_VALID_ACCESS_TOKEN, null).getName());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void facebookInvalidTokenCodeHonoursTransientFailure(final boolean transientFailure)
+    {
+        final OAuth2MockEndpoint endpoint = new OAuth2MockEndpoint();
+        endpoint.setResponse(400, "{\"error\":{\"code\":190,\"is_transient\":" + transientFailure + "}}");
+        _server.setEndpoints(Map.of(TEST_IDENTITY_RESOLVER_ENDPOINT_PATH, endpoint));
+
+        final IdentityResolverException failure = assertThrows(IdentityResolverException.class, () ->
+                new FacebookIdentityResolverService().getUserPrincipal(_authProvider, TEST_VALID_ACCESS_TOKEN, null));
+        assertEquals(!transientFailure, failure instanceof InvalidTokenException);
+    }
+
+    @Test
+    void malformedIdentityResponseDoesNotLogCredentials()
+    {
+        final OAuth2MockEndpoint endpoint = createMockIdentityResolverEndpoint();
+        endpoint.setResponse(200, "not-json-" + TEST_VALID_ACCESS_TOKEN);
+        _server.setEndpoints(Map.of(TEST_IDENTITY_RESOLVER_ENDPOINT_PATH, endpoint));
+
+        authenticateAndAssertSafeLog(_authProvider, "reason=INVALID_RESPONSE, status=200");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "{\"error\":\"invalid_client\"}"})
+    void invalidSuccessfulResponseLogsDiagnostics(final String response)
+    {
+        final OAuth2MockEndpoint endpoint = createMockIdentityResolverEndpoint();
+        endpoint.setResponse(200, response);
+        _server.setEndpoints(Map.of(TEST_IDENTITY_RESOLVER_ENDPOINT_PATH, endpoint));
+
+        authenticateAndAssertSafeLog(_authProvider, "reason=INVALID_RESPONSE, status=200");
+    }
+
+    @Test
+    void missingIdentityLogsDiagnosticsWithoutResponseText()
+    {
+        final OAuth2MockEndpoint endpoint = createMockIdentityResolverEndpoint();
+        endpoint.setResponse(200, "{\"unexpected\":\"" + TEST_VALID_ACCESS_TOKEN + "\"}");
+        _server.setEndpoints(Map.of(TEST_IDENTITY_RESOLVER_ENDPOINT_PATH, endpoint));
+
+        authenticateAndAssertSafeLog(_authProvider, "reason=MISSING_IDENTITY, status=200");
+    }
+
+    @Test
+    void ioFailureLogsProviderAndExceptionClass()
+    {
+        final OAuth2AuthenticationProvider<?> provider = spy(_authProvider);
+        final URI unavailableEndpoint = URI.create("https://127.0.0.1:" + findFreePort() +
+                TEST_IDENTITY_RESOLVER_ENDPOINT_PATH);
+        doReturn(unavailableEndpoint).when(provider).getIdentityResolverEndpointURI(null);
+
+        final AuthenticationResult result =
+                authenticateAndAssertSafeLog(provider, "reason=IO_FAILURE, exception=ConnectException");
+        assertInstanceOf(ConnectException.class, result.getCause());
+    }
+
+    @ParameterizedTest
+    @MethodSource("identityResolvers")
+    void malformedIdentityResponseIncludesDiagnostics(final OAuth2IdentityResolverService resolver)
+    {
+        final OAuth2MockEndpoint endpoint = new OAuth2MockEndpoint();
+        endpoint.setResponse(200, "not-json-" + TEST_VALID_ACCESS_TOKEN);
+        _server.setEndpoints(Map.of(TEST_IDENTITY_RESOLVER_ENDPOINT_PATH, endpoint));
+
+        final IdentityResolverException failure = assertThrows(IdentityResolverException.class, () ->
+                resolver.getUserPrincipal(_authProvider, TEST_VALID_ACCESS_TOKEN, null));
+        assertEquals(Reason.INVALID_RESPONSE, failure.getReason());
+        assertEquals(200, failure.getHttpStatus());
+    }
+
+    @ParameterizedTest
+    @MethodSource("identityResolvers")
+    void missingIdentityIncludesDiagnostics(final OAuth2IdentityResolverService resolver)
+    {
+        final OAuth2MockEndpoint endpoint = new OAuth2MockEndpoint();
+        endpoint.setResponse(200, "{}");
+        _server.setEndpoints(Map.of(TEST_IDENTITY_RESOLVER_ENDPOINT_PATH, endpoint));
+
+        final IdentityResolverException failure = assertThrows(IdentityResolverException.class, () ->
+                resolver.getUserPrincipal(_authProvider, TEST_VALID_ACCESS_TOKEN, null));
+        assertEquals(Reason.MISSING_IDENTITY, failure.getReason());
+        assertEquals(200, failure.getHttpStatus());
+    }
+
+    private AuthenticationResult authenticateAndAssertSafeLog(final OAuth2AuthenticationProvider<?> provider,
+                                                              final String expectedDiagnostic)
+    {
+        final Logger logger = (Logger) LoggerFactory.getLogger(OAuth2AuthenticationProviderImpl.class);
+        final Level previousLevel = logger.getLevel();
+        final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.setLevel(Level.ERROR);
+        logger.addAppender(appender);
+        try
+        {
+            final AuthenticationResult result = provider.authenticateViaAccessToken(TEST_VALID_ACCESS_TOKEN, null);
+            assertEquals(AuthenticationResult.AuthenticationStatus.ERROR, result.getStatus());
+            assertNull(result.getMainPrincipal());
+            assertEquals(1, appender.list.size());
+            final ILoggingEvent event = appender.list.get(0);
+            assertEquals(Level.ERROR, event.getLevel());
+            assertEquals("Identity resolution failed: provider=" + provider.getName() +
+                    ", resolver=" + provider.getIdentityResolverType() + ", " + expectedDiagnostic,
+                    event.getFormattedMessage());
+            assertFalse(event.getFormattedMessage().contains(TEST_VALID_ACCESS_TOKEN));
+            assertFalse(event.getFormattedMessage().contains(TEST_CLIENT_SECRET));
+            assertNull(event.getThrowableProxy(), "Untrusted provider exception details must not be logged");
+            return result;
+        }
+        finally
+        {
+            logger.detachAppender(appender);
+            logger.setLevel(previousLevel);
+            appender.stop();
+        }
+    }
+
+    private static Stream<OAuth2IdentityResolverService> userInfoResolvers()
+    {
+        return Stream.of(new GoogleOAuth2IdentityResolverService(), new KeycloakOAuth2IdentityResolverService(),
+                new GitHubOAuth2IdentityResolverService(), new MicrosoftLiveOAuth2IdentityResolverService(),
+                new FacebookIdentityResolverService());
+    }
+
+    private static Stream<OAuth2IdentityResolverService> identityResolvers()
+    {
+        return Stream.concat(Stream.of(new CloudFoundryOAuth2IdentityResolverService()), userInfoResolvers());
     }
 
     private void assertSuccess(final AuthenticationResult authenticationResult)

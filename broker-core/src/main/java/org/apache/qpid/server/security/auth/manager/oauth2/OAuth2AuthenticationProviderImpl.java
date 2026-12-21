@@ -39,6 +39,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -73,6 +74,9 @@ public class OAuth2AuthenticationProviderImpl
 {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(OAuth2AuthenticationProviderImpl.class);
+    private static final Predicate<AuthenticationResult> CACHEABLE_RESULT = result ->
+            result.getStatus() == AuthenticationResult.AuthenticationStatus.SUCCESS ||
+                    result.getCause() instanceof InvalidTokenException;
 
     private final ObjectMapper _objectMapper = JsonMapper.builder().build();
 
@@ -357,10 +361,24 @@ public class OAuth2AuthenticationProviderImpl
             }
             catch (IOException | IdentityResolverException e)
             {
-                LOGGER.error("Call to identity resolver failed", e);
+                if (e instanceof InvalidTokenException)
+                {
+                    LOGGER.debug("Identity resolver rejected the access token: provider={}, resolver={}",
+                            getName(), getIdentityResolverType());
+                }
+                else if (e instanceof IdentityResolverException failure)
+                {
+                    LOGGER.error("Identity resolution failed: provider={}, resolver={}, reason={}, status={}",
+                            getName(), getIdentityResolverType(), failure.getReason(), failure.getHttpStatus());
+                }
+                else
+                {
+                    LOGGER.error("Identity resolution failed: provider={}, resolver={}, reason=IO_FAILURE, " +
+                            "exception={}", getName(), getIdentityResolverType(), e.getClass().getSimpleName());
+                }
                 return new AuthenticationResult(AuthenticationResult.AuthenticationStatus.ERROR, e);
             }
-        });
+        }, CACHEABLE_RESULT);
     }
 
     @Override

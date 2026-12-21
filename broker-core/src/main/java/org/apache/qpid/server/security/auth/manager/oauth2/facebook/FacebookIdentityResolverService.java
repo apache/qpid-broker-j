@@ -45,6 +45,8 @@ import org.apache.qpid.server.model.TrustStore;
 import org.apache.qpid.server.plugin.PluggableService;
 import org.apache.qpid.server.security.auth.UsernamePrincipal;
 import org.apache.qpid.server.security.auth.manager.oauth2.IdentityResolverException;
+import org.apache.qpid.server.security.auth.manager.oauth2.IdentityResolverException.Reason;
+import org.apache.qpid.server.security.auth.manager.oauth2.InvalidTokenException;
 import org.apache.qpid.server.security.auth.manager.oauth2.OAuth2AuthenticationProvider;
 import org.apache.qpid.server.security.auth.manager.oauth2.OAuth2IdentityResolverService;
 import org.apache.qpid.server.security.auth.manager.oauth2.OAuth2Utils;
@@ -62,6 +64,7 @@ public class FacebookIdentityResolverService implements OAuth2IdentityResolverSe
 {
     private static final Logger LOGGER = LoggerFactory.getLogger(FacebookIdentityResolverService.class);
     private static final String UTF8 = StandardCharsets.UTF_8.name();
+    private static final int INVALID_TOKEN_ERROR_CODE = 190;
 
     public static final String TYPE = "Facebook";
 
@@ -114,9 +117,9 @@ public class FacebookIdentityResolverService implements OAuth2IdentityResolverSe
 
         connection.connect();
 
-        try (InputStream input = OAuth2Utils.getResponseStream(connection))
+        try (final InputStream input = OAuth2Utils.getUserInfoResponseStream(connection))
         {
-            int responseCode = connection.getResponseCode();
+            final int responseCode = connection.getResponseCode();
             LOGGER.debug("Call to identity service '{}' complete, response code : {}",
                          userInfoEndpoint, responseCode);
 
@@ -127,22 +130,32 @@ public class FacebookIdentityResolverService implements OAuth2IdentityResolverSe
             }
             catch (JacksonException e)
             {
-                throw new IOException(String.format("Identity resolver '%s' did not return json",
-                                                    userInfoEndpoint), e);
+                throw new IdentityResolverException(
+                        String.format("Identity resolver '%s' did not return json", userInfoEndpoint),
+                        Reason.INVALID_RESPONSE, responseCode, e);
             }
-            if (responseCode != 200)
+            if (responseCode == HttpURLConnection.HTTP_BAD_REQUEST && responseMap != null)
             {
-                throw new IdentityResolverException(String.format(
-                        "Identity resolver '%s' failed, response code %d",
-                        userInfoEndpoint, responseCode));
+                final Object error = responseMap.get("error");
+                if (error instanceof Map)
+                {
+                    final Map<?, ?> errorDetails = (Map<?, ?>) error;
+                    final Object code = errorDetails.get("code");
+                    if (code instanceof Integer && (Integer) code == INVALID_TOKEN_ERROR_CODE &&
+                            !Boolean.TRUE.equals(errorDetails.get("is_transient")))
+                    {
+                        throw new InvalidTokenException("Identity resolver rejected the access token: invalid_token");
+                    }
+                }
             }
+            OAuth2Utils.checkIdentityResponse(responseCode, responseMap);
 
             final String facebookId = responseMap.get("id");
             if (facebookId == null)
             {
-                throw new IdentityResolverException(String.format(
-                        "Identity resolver '%s' failed, response did not include 'id'",
-                        userInfoEndpoint));
+                final String msg = String.format("Identity resolver '%s' failed, response did not include 'id'",
+                        userInfoEndpoint);
+                throw new IdentityResolverException(msg, Reason.MISSING_IDENTITY, responseCode);
             }
             return new UsernamePrincipal(facebookId, authenticationProvider);
         }
