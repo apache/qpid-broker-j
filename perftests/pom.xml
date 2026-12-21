@@ -261,7 +261,6 @@
                 <phase>integration-test</phase>
                 <configuration>
                   <mainClass>org.apache.qpid.disttest.ControllerRunner</mainClass>
-                  <classpathScope>runtime</classpathScope>
                   <arguments>
                     <argument>jndi-config=${java.naming.provider.url}</argument>
                     <argument>test-config=${perftests.test-config}</argument>

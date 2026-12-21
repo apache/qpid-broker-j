@@ -220,7 +220,6 @@
             <executions>
               <execution>
                 <id>jms-selector-generated</id>
-                <phase>generate-sources</phase>
                 <goals>
                   <goal>javacc</goal>
                 </goals>
@@ -230,7 +229,6 @@
                   <includes>
                     <include>SelectorParser.jj</include>
                   </includes>
-                  <jdkVersion>17</jdkVersion>
                 </configuration>
               </execution>
             </executions>
